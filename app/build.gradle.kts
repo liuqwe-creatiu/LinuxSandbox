@@ -13,8 +13,8 @@ android {
         applicationId = "com.linuxsandbox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
 
         ndk {
             // Debian rootfs 与 PRoot 都是 arm64，只打包 arm64-v8a
@@ -59,7 +59,10 @@ android {
             // 必须解压到 nativeLibraryDir，PRoot 才能以可执行文件方式运行
             useLegacyPackaging = true
             // 不要 strip 预编译的 PRoot 可执行文件
-            keepDebugSymbols += listOf("**/libproot.so", "**/libproot-loader.so", "**/libproot-loader32.so")
+            keepDebugSymbols += listOf(
+                "**/libproot.so", "**/libproot-loader.so", "**/libproot-loader32.so",
+                "**/liblstalloc.so", "**/liblsshmem.so",
+            )
         }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/DEPENDENCIES")

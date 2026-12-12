@@ -2,7 +2,7 @@
 # 下载 arm64 Android 版 PRoot 及其依赖，改名为 lib*.so 放入 jniLibs，
 # 使其随 APK 安装到 nativeLibraryDir（Android 10+ 只有这里允许执行二进制）。
 # 仅在构建时使用 Termux 软件仓库里编译好的二进制，运行时不依赖 Termux App。
-# 依赖：curl、ar(binutils)、tar、xz、patchelf
+# 依赖：curl、ar/readelf(binutils)、tar、xz、python3
 set -euo pipefail
 
 REPO="${TERMUX_REPO:-https://packages.termux.dev/apt/termux-main}"
@@ -12,7 +12,7 @@ OUT="$ROOT/app/src/main/jniLibs/arm64-v8a"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-for tool in curl ar tar patchelf; do
+for tool in curl ar tar python3 readelf; do
   command -v "$tool" >/dev/null || { echo "缺少 $tool，请先安装" >&2; exit 1; }
 done
 
@@ -41,27 +41,27 @@ mkdir -p "$OUT"
 cp "$P/bin/proot"              "$OUT/libproot.so"
 cp "$P/libexec/proot/loader"   "$OUT/libproot-loader.so"
 [ -f "$P/libexec/proot/loader32" ] && cp "$P/libexec/proot/loader32" "$OUT/libproot-loader32.so"
-# 依赖库使用 App 专属文件名：部分手机系统自带同名但版本较旧的 libtalloc.so，
-# 动态链接器会优先加载系统那份，导致 "cannot locate symbol talloc_enable_leak_report"。
+# 依赖库改用 App 专属文件名，并且库文件本身不经 patchelf 重写
+# （patchelf 会重排 ELF 段，在部分手机上导致 "cannot locate symbol" 或
+#  "empty/missing DT_HASH/DT_GNU_HASH"）。只原地改写动态段里的字符串。
+rm -f "$OUT"/libtalloc.so "$OUT"/libandroid-shmem.so "$OUT"/liblstalloc.so "$OUT"/liblsshmem.so
 cp "$(readlink -f "$T/lib/libtalloc.so.2")" "$OUT/liblstalloc.so"
 cp "$S/lib/libandroid-shmem.so" "$OUT/liblsshmem.so"
-rm -f "$OUT/libtalloc.so" "$OUT/libandroid-shmem.so"
 
-patchelf --set-soname liblstalloc.so "$OUT/liblstalloc.so"
-patchelf --set-soname liblsshmem.so "$OUT/liblsshmem.so"
-for lib in libtalloc.so.2 libtalloc.so; do
-  patchelf --replace-needed "$lib" liblstalloc.so "$OUT/libproot.so" 2>/dev/null || true
-done
-patchelf --replace-needed libandroid-shmem.so liblsshmem.so "$OUT/libproot.so"
-# 从 libproot.so 所在目录（nativeLibraryDir）查找依赖
-patchelf --remove-rpath "$OUT/libproot.so"
-patchelf --force-rpath --set-rpath '$ORIGIN' "$OUT/libproot.so" 2>/dev/null || patchelf --set-rpath '$ORIGIN' "$OUT/libproot.so"
-patchelf --remove-rpath "$OUT/liblstalloc.so"
-patchelf --remove-rpath "$OUT/liblsshmem.so"
+PATCH="$ROOT/scripts/patch-elf-strings.py"
+python3 "$PATCH" "$OUT/libproot.so" \
+  needed:libtalloc.so.2=liblstalloc.so \
+  needed:libandroid-shmem.so=liblsshmem.so \
+  'runpath:/data/data/com.termux/files/usr/lib=$ORIGIN'
+python3 "$PATCH" "$OUT/liblstalloc.so" \
+  soname:libtalloc.so.2=liblstalloc.so \
+  'runpath:/data/data/com.termux/files/usr/lib=$ORIGIN'
+python3 "$PATCH" "$OUT/liblsshmem.so" \
+  'runpath:/data/data/com.termux/files/usr/lib=$ORIGIN'
 
-# 校验：libproot.so 只依赖 App 自带库和系统 libc/libdl/libm/liblog
-NEEDED=$(readelf -d "$OUT/libproot.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' || true)
-echo "libproot.so NEEDED: $NEEDED"
+# 校验：libproot.so 只依赖 App 自带库和系统库
+NEEDED=$(readelf -d "$OUT/libproot.so" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p')
+echo "libproot.so NEEDED: $(echo $NEEDED)"
 for n in $NEEDED; do
   case "$n" in
     liblstalloc.so|liblsshmem.so|libc.so|libdl.so|libm.so|liblog.so) ;;
