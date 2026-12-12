@@ -41,15 +41,33 @@ mkdir -p "$OUT"
 cp "$P/bin/proot"              "$OUT/libproot.so"
 cp "$P/libexec/proot/loader"   "$OUT/libproot-loader.so"
 [ -f "$P/libexec/proot/loader32" ] && cp "$P/libexec/proot/loader32" "$OUT/libproot-loader32.so"
-cp "$(readlink -f "$T/lib/libtalloc.so.2")" "$OUT/libtalloc.so"
-cp "$S/lib/libandroid-shmem.so" "$OUT/libandroid-shmem.so"
+# 依赖库使用 App 专属文件名：部分手机系统自带同名但版本较旧的 libtalloc.so，
+# 动态链接器会优先加载系统那份，导致 "cannot locate symbol talloc_enable_leak_report"。
+cp "$(readlink -f "$T/lib/libtalloc.so.2")" "$OUT/liblstalloc.so"
+cp "$S/lib/libandroid-shmem.so" "$OUT/liblsshmem.so"
+rm -f "$OUT/libtalloc.so" "$OUT/libandroid-shmem.so"
 
-# 去掉 Termux 的 RUNPATH，依赖改成 jniLibs 里能打包的名字
-patchelf --replace-needed libtalloc.so.2 libtalloc.so "$OUT/libproot.so"
+patchelf --set-soname liblstalloc.so "$OUT/liblstalloc.so"
+patchelf --set-soname liblsshmem.so "$OUT/liblsshmem.so"
+for lib in libtalloc.so.2 libtalloc.so; do
+  patchelf --replace-needed "$lib" liblstalloc.so "$OUT/libproot.so" 2>/dev/null || true
+done
+patchelf --replace-needed libandroid-shmem.so liblsshmem.so "$OUT/libproot.so"
+# 从 libproot.so 所在目录（nativeLibraryDir）查找依赖
 patchelf --remove-rpath "$OUT/libproot.so"
-patchelf --set-soname libtalloc.so "$OUT/libtalloc.so"
-patchelf --remove-rpath "$OUT/libtalloc.so"
-patchelf --remove-rpath "$OUT/libandroid-shmem.so"
+patchelf --force-rpath --set-rpath '$ORIGIN' "$OUT/libproot.so" 2>/dev/null || patchelf --set-rpath '$ORIGIN' "$OUT/libproot.so"
+patchelf --remove-rpath "$OUT/liblstalloc.so"
+patchelf --remove-rpath "$OUT/liblsshmem.so"
+
+# 校验：libproot.so 只依赖 App 自带库和系统 libc/libdl/libm/liblog
+NEEDED=$(readelf -d "$OUT/libproot.so" 2>/dev/null | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' || true)
+echo "libproot.so NEEDED: $NEEDED"
+for n in $NEEDED; do
+  case "$n" in
+    liblstalloc.so|liblsshmem.so|libc.so|libdl.so|libm.so|liblog.so) ;;
+    *) echo "意外的依赖 $n" >&2; exit 1 ;;
+  esac
+done
 chmod 755 "$OUT"/*.so
 
 echo "==> 完成："

@@ -13,8 +13,8 @@ android {
         applicationId = "com.linuxsandbox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.1.1"
 
         ndk {
             // Debian rootfs 与 PRoot 都是 arm64，只打包 arm64-v8a
