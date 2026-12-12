@@ -6,3 +6,4 @@ local.properties
 .cxx/
 .externalNativeBuild/
 app/src/main/jniLibs/**/*.so
+.kotlin/
