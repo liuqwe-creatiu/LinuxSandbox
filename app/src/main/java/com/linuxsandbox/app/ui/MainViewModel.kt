@@ -1,6 +1,14 @@
 package com.linuxsandbox.app.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import com.linuxsandbox.app.service.TerminalService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.linuxsandbox.app.sandbox.FailureKind
@@ -110,13 +118,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startTerminal() {
         paths.prepareRuntimeDirs()
-        val s = session ?: TerminalSession(ProotLauncher(paths)).also { session = it }
+        val s = session ?: TerminalSession(ProotLauncher(getApplication(), paths)).also { session = it }
         s.start()
+        TerminalService.start(getApplication())
+        startUrlWatcher()
         _state.value = UiState.Ready
     }
 
+    private var urlJob: Job? = null
+
+    /** 沙箱里的 xdg-open（例如 meoo login）把链接写到 /tmp/.linux-sandbox/open-url，这里交给系统浏览器 */
+    private fun startUrlWatcher() {
+        if (urlJob?.isActive == true) return
+        val file = File(paths.tmp, ".linux-sandbox/open-url")
+        urlJob = viewModelScope.launch {
+            while (isActive) {
+                val urls = withContext(Dispatchers.IO) {
+                    try {
+                        if (file.exists() && file.length() > 0) {
+                            val lines = file.readLines()
+                            file.writeText("")
+                            lines.map { it.trim() }.filter { it.startsWith("http://") || it.startsWith("https://") }
+                        } else emptyList()
+                    } catch (_: Exception) { emptyList() }
+                }
+                urls.forEach { openUrl(it) }
+                delay(500)
+            }
+        }
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            getApplication<Application>().startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) { }
+    }
+
     override fun onCleared() {
+        urlJob?.cancel()
         session?.destroy()
+        TerminalService.stop(getApplication())
         super.onCleared()
     }
 }

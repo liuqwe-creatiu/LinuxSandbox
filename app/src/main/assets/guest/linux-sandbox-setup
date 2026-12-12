@@ -1,0 +1,122 @@
+#!/bin/bash
+# LinuxSandbox 首次环境配置（按顺序）：
+#   1. apt update + 基础工具（ca-certificates curl xz-utils debootstrap）
+#   2. Node.js + npm（Node 22 LTS 官方 arm64 二进制，失败则用 apt 的 nodejs/npm）
+#   3. npm install -g @aliyun-meoo/cli
+#   4. meoo --version
+#   5. meoo login
+# 全部成功后写入 /var/lib/linux-sandbox/setup-done，之后打开终端不再执行。
+# 随时可以手动重跑：linux-sandbox-setup
+
+STATE=/var/lib/linux-sandbox
+mkdir -p "$STATE"
+G='\033[1;32m'; R='\033[1;31m'; Y='\033[1;33m'; N='\033[0m'
+say()  { echo -e "${G}[LinuxSandbox]${N} $*"; }
+warn() { echo -e "${Y}[LinuxSandbox]${N} $*"; }
+err()  { echo -e "${R}[LinuxSandbox]${N} $*"; }
+export DEBIAN_FRONTEND=noninteractive
+export UV_USE_IO_URING=0
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+NODE_MAJOR=22
+NPM_MIRROR=https://registry.npmmirror.com
+
+# ---------------------------------------------------------------- 1. apt
+step_apt() {
+  if [ -f "$STATE/apt-done" ]; then return 0; fi
+  say "第 1/5 步：apt update 并安装基础工具（ca-certificates curl xz-utils debootstrap）…"
+  for i in 1 2 3; do
+    if apt-get update && apt-get install -y ca-certificates curl xz-utils debootstrap; then
+      touch "$STATE/apt-done"; return 0
+    fi
+    warn "apt 失败，5 秒后重试（$i/3）…"; sleep 5
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------- 2. Node.js / npm
+node_ok() {
+  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || return 1
+  local major
+  major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null) || return 1
+  [ "${major:-0}" -ge 18 ]
+}
+
+install_node_from() {   # $1 = 镜像根地址，例如 https://nodejs.org/dist
+  local base="$1/latest-v${NODE_MAJOR}.x" arch file sums
+  case "$(uname -m)" in
+    aarch64|arm64) arch=arm64 ;;
+    x86_64) arch=x64 ;;
+    armv7l|armv8l) arch=armv7l ;;
+    *) return 1 ;;
+  esac
+  sums=$(curl -fsSL --connect-timeout 10 --max-time 30 "$base/SHASUMS256.txt") || return 1
+  file=$(echo "$sums" | awk '{print $2}' | grep -E "^node-v[0-9.]+-linux-${arch}\.tar\.xz$" | head -1)
+  [ -n "$file" ] || return 1
+  say "下载 $base/$file"
+  curl -fL --connect-timeout 15 --retry 3 -C - -o /tmp/node.tar.xz "$base/$file" || return 1
+  if ! (cd /tmp && echo "$sums" | grep " $file\$" | sed "s| $file\$| node.tar.xz|" | sha256sum -c --status); then
+    err "Node.js 校验失败"; rm -f /tmp/node.tar.xz; return 1
+  fi
+  tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md' || return 1
+  rm -f /tmp/node.tar.xz
+  hash -r
+  node_ok
+}
+
+step_node() {
+  if node_ok; then say "第 2/5 步：已有 Node.js $(node -v)、npm $(npm -v)"; return 0; fi
+  say "第 2/5 步：安装 Node.js ${NODE_MAJOR} LTS 和 npm…"
+  install_node_from https://npmmirror.com/mirrors/node && return 0
+  install_node_from https://nodejs.org/dist && return 0
+  warn "官方二进制下载失败，改用 apt 安装 nodejs npm…"
+  apt-get install -y nodejs npm && hash -r && node_ok
+}
+
+# ---------------------------------------------------------------- 3. meoo CLI
+choose_registry() {
+  if ! curl -fsS --connect-timeout 5 --max-time 8 -o /dev/null https://registry.npmjs.org/@aliyun-meoo%2fcli; then
+    warn "npm 官方源访问不畅，切换到 $NPM_MIRROR"
+    npm config set registry "$NPM_MIRROR"
+  fi
+}
+
+step_meoo() {
+  if command -v meoo >/dev/null 2>&1; then say "第 3/5 步：meoo 已安装"; return 0; fi
+  say "第 3/5 步：npm install -g @aliyun-meoo/cli"
+  choose_registry
+  cd /root
+  if npm install -g @aliyun-meoo/cli; then hash -r; return 0; fi
+  warn "安装失败，改用 $NPM_MIRROR 重试…"
+  npm config set registry "$NPM_MIRROR"
+  npm install -g @aliyun-meoo/cli && hash -r
+}
+
+# ---------------------------------------------------------------- 4/5. version + login
+step_version() {
+  say "第 4/5 步：meoo --version"
+  meoo --version
+}
+
+step_login() {
+  say "第 5/5 步：meoo login（授权页面会在手机浏览器中打开，点“授权”后回到本 App）"
+  meoo login
+}
+
+run() {
+  step_apt     || { err "第 1 步失败：请检查网络后输入 linux-sandbox-setup 重试"; return 1; }
+  step_node    || { err "第 2 步失败：Node.js 安装失败，输入 linux-sandbox-setup 重试"; return 1; }
+  step_meoo    || { err "第 3 步失败：npm install -g @aliyun-meoo/cli 失败，输入 linux-sandbox-setup 重试"; return 1; }
+  step_version || { err "第 4 步失败：meoo --version 运行出错"; return 1; }
+  if step_login; then
+    touch "$STATE/setup-done"
+    say "环境配置完成。之后打开终端会直接进入普通 shell。"
+  else
+    warn "meoo login 未完成。下次打开终端会再次执行登录，也可以手动输入：meoo login"
+    return 1
+  fi
+}
+
+cd /root 2>/dev/null
+run
+cd /root 2>/dev/null

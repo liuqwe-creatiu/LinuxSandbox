@@ -1,0 +1,6 @@
+#!/bin/sh
+# 把链接交给 Android 打开（App 会监听这个文件并调用系统浏览器）
+[ -n "$1" ] || exit 1
+mkdir -p /tmp/.linux-sandbox
+printf '%s\n' "$1" >> /tmp/.linux-sandbox/open-url
+exit 0

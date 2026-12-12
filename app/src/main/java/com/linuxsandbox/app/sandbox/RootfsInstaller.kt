@@ -609,34 +609,8 @@ class RootfsInstaller(private val context: Context, private val paths: SandboxPa
             )
         }
 
-        writeRootfsFile(
-            "etc/profile.d/00-linux-sandbox.sh",
-            """
-            export LANG=C.UTF-8
-            export TERM=${'$'}{TERM:-xterm-256color}
-            export TMPDIR=/tmp
-            export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-            alias ls='ls --color=auto'
-            alias ll='ls -alF'
-            alias grep='grep --color=auto'
-            """.trimIndent() + "\n"
-        )
-
-        // 首次进入终端：自动 apt update 并安装 debootstrap
-        writeRootfsFile(
-            "etc/profile.d/zz-first-boot.sh",
-            """
-            if [ "${'$'}(id -u)" = "0" ] && [ ! -f /var/lib/linux-sandbox/first-boot-done ]; then
-              echo -e "\033[1;32m[LinuxSandbox] 首次启动：apt update 并安装 debootstrap…\033[0m"
-              if apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y debootstrap ca-certificates; then
-                mkdir -p /var/lib/linux-sandbox && touch /var/lib/linux-sandbox/first-boot-done
-                echo -e "\033[1;32m[LinuxSandbox] 完成。输入 install-common 可安装常用开发工具。\033[0m"
-              else
-                echo -e "\033[1;31m[LinuxSandbox] 自动安装失败，请检查网络后执行：apt update && apt install -y debootstrap\033[0m"
-              fi
-            fi
-            """.trimIndent() + "\n"
-        )
+        // profile、首次配置脚本（Node.js/npm + @aliyun-meoo/cli + meoo login）、xdg-open
+        GuestScripts.install(context, paths.rootfs)
 
         // 一键安装常用工具
         writeRootfsFile(

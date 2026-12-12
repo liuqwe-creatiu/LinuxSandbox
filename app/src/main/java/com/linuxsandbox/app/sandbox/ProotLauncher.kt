@@ -1,5 +1,6 @@
 package com.linuxsandbox.app.sandbox
 
+import android.content.Context
 import java.io.File
 import java.io.IOException
 
@@ -14,9 +15,11 @@ data class CommandSpec(
  * 组装 PRoot 启动命令。等价于：
  *
  * proot -0 --link2symlink -r <rootfs> -b /dev -b /proc -b /sys -b <tmp>:/tmp -b <shm>:/run/shm
- *       -b <workspace>:/workspace -b /sdcard:/sdcard -w /workspace /bin/bash --login
+ *       -b <workspace>:/workspace -b /sdcard:/sdcard -w /root /bin/bash --login
+ *
+ * 终端打开后停在 root 的家目录（普通 shell），不会自动进入 /workspace。
  */
-class ProotLauncher(private val paths: SandboxPaths) {
+class ProotLauncher(private val context: Context, private val paths: SandboxPaths) {
 
     fun buildCommand(): CommandSpec {
         if (!paths.proot.exists()) {
@@ -25,6 +28,8 @@ class ProotLauncher(private val paths: SandboxPaths) {
             )
         }
         paths.prepareRuntimeDirs()
+        try { GuestScripts.install(context, paths.rootfs) } catch (_: Exception) { }
+        File(paths.rootfs, "root").mkdirs()
         val workspace = paths.resolveWorkspace()
         val rootfs = paths.rootfs.absolutePath
 
@@ -49,7 +54,7 @@ class ProotLauncher(private val paths: SandboxPaths) {
         if (sdcard.canRead()) args += listOf("-b", "${sdcard.absolutePath}:/sdcard")
         if (File("/system").exists()) args += listOf("-b", "/system:/system")
         if (File("/apex").exists()) args += listOf("-b", "/apex:/apex")
-        args += listOf("-w", "/workspace")
+        args += listOf("-w", "/root")
 
         // 沙箱内的干净环境变量（不把 Android 的 LD_LIBRARY_PATH 等带进去）
         args += listOf(
@@ -62,6 +67,8 @@ class ProotLauncher(private val paths: SandboxPaths) {
             "COLORTERM=truecolor",
             "LANG=C.UTF-8",
             "TMPDIR=/tmp",
+            "UV_USE_IO_URING=0",
+            "BROWSER=xdg-open",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "/bin/bash", "--login",
         )

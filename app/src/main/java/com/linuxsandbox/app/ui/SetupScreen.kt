@@ -47,9 +47,10 @@ fun PermissionScreen(onGrant: () -> Unit, onSkip: () -> Unit) {
         Text("存储权限", color = Fg, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Debian 软件包保存在 App 私有目录。终端的工作目录 /workspace 会映射到\n" +
-                "/storage/emulated/0/LinuxSandbox，方便你在文件管理器里查看输出。\n\n" +
-                "这需要“所有文件访问权限”。不授权也能用，工作目录会改为 App 私有目录。",
+            "Debian 软件包保存在 App 私有目录。沙箱里的 /workspace 文件夹会映射到\n" +
+                "/storage/emulated/0/LinuxSandbox，方便你在文件管理器里查看输出。\n" +
+                "终端打开后停在普通的家目录，需要时用 cd /workspace 进入。\n\n" +
+                "这需要“所有文件访问权限”。不授权也能用，/workspace 会改为 App 私有目录。",
             color = Fg.copy(alpha = 0.8f), fontSize = 14.sp, lineHeight = 21.sp,
         )
         Spacer(Modifier.height(24.dp))
